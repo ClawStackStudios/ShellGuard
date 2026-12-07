@@ -164,7 +164,10 @@ export class NetworkResolver {
     };
   }
 
-  setEndpoints(endpoints: Partial<ReachabilityEndpoints>): void {
+  setEndpoints(
+    endpoints: Partial<ReachabilityEndpoints>,
+    options: { preserveActive?: boolean } = {},
+  ): void {
     const lan =
       endpoints.lan !== undefined
         ? endpoints.lan.map(normalizeBaseUrl).filter(Boolean)
@@ -183,7 +186,9 @@ export class NetworkResolver {
         : (this.state.endpoints.custom ?? null);
 
     this.state.endpoints = { lan, tailscale, custom };
-    this.applyPinningOrDefault();
+    if (!options.preserveActive || this.state.mode !== 'auto') {
+      this.applyPinningOrDefault();
+    }
     this.persist();
     this.notify();
   }
@@ -235,10 +240,13 @@ export class NetworkResolver {
       const payload = await res.json();
       const data = payload?.data ?? payload;
       if (!data || !Array.isArray(data.lan)) return null;
-      this.setEndpoints({
-        lan: data.lan,
-        tailscale: typeof data.tailscale === 'string' ? data.tailscale : null,
-      });
+      this.setEndpoints(
+        {
+          lan: data.lan,
+          tailscale: typeof data.tailscale === 'string' ? data.tailscale : null,
+        },
+        { preserveActive: true },
+      );
       return this.getState().endpoints;
     } catch {
       return null;
@@ -371,7 +379,8 @@ export class NetworkResolver {
         this.state.activeUrl = fastestWinner.url;
         this.state.activeVector = fastestWinner.vector;
       } else {
-        this.applyPinningOrDefault();
+        this.state.activeUrl = null;
+        this.state.activeVector = null;
       }
       this.persist();
       this.notify();

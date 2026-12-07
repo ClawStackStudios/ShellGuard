@@ -87,7 +87,14 @@ export interface BitwardenFolder {
 export interface BitwardenExport {
   encrypted?: boolean;
   folders?: BitwardenFolder[];
+  collections?: BitwardenFolder[];
   items?: BitwardenItem[];
+}
+
+function toSafeIsoDate(rawDate: unknown, fallback: string): string {
+  if (typeof rawDate !== 'string' || !rawDate.trim()) return fallback;
+  const parsed = new Date(rawDate);
+  return Number.isNaN(parsed.getTime()) ? fallback : parsed.toISOString();
 }
 
 function safeGenerateId(): string {
@@ -208,12 +215,20 @@ export function mapBitwardenToVaultItems(
     return [];
   }
 
-  // Build folder lookup table: id -> normalized Pod
+  // Build folder & organization collection lookup tables: id -> normalized Pod
   const folderMap = new Map<string, string>();
   if (Array.isArray(exportData.folders)) {
     for (const f of exportData.folders) {
       if (f && f.id && f.name) {
         folderMap.set(f.id, normalizePod(f.name));
+      }
+    }
+  }
+  const collectionMap = new Map<string, string>();
+  if (Array.isArray(exportData.collections)) {
+    for (const c of exportData.collections) {
+      if (c && c.id && c.name) {
+        collectionMap.set(c.id, normalizePod(c.name));
       }
     }
   }
@@ -228,9 +243,13 @@ export function mapBitwardenToVaultItems(
     const id = (item.id && typeof item.id === 'string' && item.id.trim()) ? item.id.trim() : generateId();
     const title = (item.name || 'Untitled').trim();
     const folderCategory = item.folderId ? folderMap.get(item.folderId) : undefined;
-    const category = folderCategory !== undefined ? folderCategory : '';
+    const collectionCategory =
+      folderCategory === undefined && Array.isArray(item.collectionIds)
+        ? item.collectionIds.map((cid) => collectionMap.get(cid)).find((c): c is string => c !== undefined)
+        : undefined;
+    const category = folderCategory ?? collectionCategory ?? '';
     const notes = item.notes || '';
-    const createdAt = item.creationDate ? new Date(item.creationDate).toISOString() : now;
+    const createdAt = toSafeIsoDate(item.creationDate, now);
 
     // Convert custom fields with resilient type coercion and linkedId mapping
     const customFields: CustomField[] = [];
@@ -276,7 +295,7 @@ export function mapBitwardenToVaultItems(
         if (ph && ph.password) {
           passwordHistory.push({
             password: ph.password,
-            generatedAt: ph.lastUsedDate ? new Date(ph.lastUsedDate).toISOString() : now,
+            generatedAt: toSafeIsoDate(ph.lastUsedDate, now),
           });
         }
       }
@@ -293,12 +312,19 @@ export function mapBitwardenToVaultItems(
         const primaryUrl = uris[0] || '';
         const extraUris = uris.length > 1 ? uris.slice(1) : [];
 
-        // Parse TOTP
+        // Parse TOTP (preserve non-standard URIs like steam:// in customFields so nothing is dropped)
         let totpSecret = '';
-        if (login.totp) {
+        if (login.totp && typeof login.totp === 'string' && login.totp.trim()) {
           const parsedTotp = parseTotpSecret(login.totp);
           if (parsedTotp) {
             totpSecret = formatTotpSecret(parsedTotp, title);
+          } else {
+            customFields.push({
+              id: generateId(),
+              name: 'TOTP (Raw)',
+              type: 'hidden',
+              value: login.totp.trim(),
+            });
           }
         }
 
@@ -635,20 +661,71 @@ export function parseBitwardenCsv(
     }
 
     if (rawType === 'note') {
+      const noteSecret = notes.trim() || name || 'Secure Note';
       results.push({
         id,
         type: 'note',
         title: name,
-        secret: notes,
-        notes,
+        secret: noteSecret,
+        notes: noteSecret,
         category: folder,
         tags: isFav ? JSON.stringify(['Favorite']) : '[]',
         custom_fields: customFieldsStr,
         attachments: '[]',
         created_at: now,
       });
+    } else if (rawType === 'identity') {
+      const username = usernameIdx !== -1 ? (row[usernameIdx] || '') : '';
+      const idenTags = isFav ? ['Identity', 'Favorite'] : ['Identity'];
+      results.push({
+        id,
+        type: 'identity',
+        title: name,
+        username,
+        secret: notes.trim() || `Identity profile for ${username || name}`,
+        category: folder,
+        notes,
+        tags: JSON.stringify(idenTags),
+        custom_fields: customFieldsStr,
+        attachments: '[]',
+        created_at: now,
+      });
+    } else if (rawType === 'card') {
+      const username = usernameIdx !== -1 ? (row[usernameIdx] || '') : '';
+      const password = passwordIdx !== -1 ? (row[passwordIdx] || '') : '';
+      const cardTags = isFav ? ['Credit Card', 'Favorite'] : ['Credit Card'];
+      results.push({
+        id,
+        type: 'card',
+        title: name,
+        username,
+        secret: password,
+        category: folder,
+        notes,
+        tags: JSON.stringify(cardTags),
+        custom_fields: customFieldsStr,
+        attachments: '[]',
+        created_at: now,
+      });
+    } else if (rawType === 'ssh' || rawType === 'sshkey' || rawType === 'key') {
+      const username = usernameIdx !== -1 ? (row[usernameIdx] || '') : '';
+      const password = passwordIdx !== -1 ? (row[passwordIdx] || '') : '';
+      const sshTags = isFav ? ['Favorite', 'SSH Key'] : ['SSH Key'];
+      results.push({
+        id,
+        type: 'key',
+        title: name,
+        username,
+        secret: serializeSshKeySecret(password, ''),
+        category: folder,
+        notes,
+        tags: JSON.stringify(sshTags),
+        custom_fields: customFieldsStr,
+        attachments: '[]',
+        created_at: now,
+      });
     } else {
-      // Login or card
+      // Login
       const username = usernameIdx !== -1 ? (row[usernameIdx] || '') : '';
       const password = passwordIdx !== -1 ? (row[passwordIdx] || '') : '';
       const url = uriIdx !== -1 ? (row[uriIdx] || '') : '';

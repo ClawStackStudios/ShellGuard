@@ -351,4 +351,91 @@ describe('Bitwarden Ingestion Engine', () => {
     expect(totpMirror?.type).toBe('linked');
     expect(totpMirror?.linkedProperty).toBe('totp');
   });
+
+  it('handles invalid creationDate/lastUsedDate without throwing RangeError', () => {
+    const raw = {
+      encrypted: false,
+      items: [
+        {
+          type: 1,
+          name: 'Corrupt Date Login',
+          creationDate: 'not-a-real-date',
+          login: { username: 'u', password: 'p' },
+          passwordHistory: [{ password: 'oldp', lastUsedDate: 'invalid-date' }],
+        },
+      ],
+    };
+
+    const items = mapBitwardenToVaultItems(raw);
+    expect(items.length).toBe(1);
+    expect(() => new Date(items[0].created_at!).toISOString()).not.toThrow();
+    const history = JSON.parse(items[0].password_history!);
+    expect(history[0].password).toBe('oldp');
+    expect(() => new Date(history[0].generatedAt).toISOString()).not.toThrow();
+  });
+
+  it('falls back to Organization collections when folderId is absent', () => {
+    const raw = {
+      encrypted: false,
+      collections: [{ id: 'col-1', name: 'Engineering/Infra' }],
+      items: [
+        {
+          type: 1,
+          name: 'Org DB',
+          folderId: null,
+          collectionIds: ['col-1'],
+          login: { username: 'dbadmin', password: 'secret' },
+        },
+      ],
+    };
+
+    const items = mapBitwardenToVaultItems(raw);
+    expect(items.length).toBe(1);
+    expect(items[0].category).toBe('Engineering/Infra');
+  });
+
+  it('preserves non-standard login.totp (e.g. steam://) in custom_fields without silent drop', () => {
+    const raw = {
+      encrypted: false,
+      items: [
+        {
+          type: 1,
+          name: 'Steam Account',
+          login: {
+            username: 'gamer',
+            password: 'pw',
+            totp: 'steam://STEAMGUARD_SECRET_XYZ',
+          },
+        },
+      ],
+    };
+
+    const items = mapBitwardenToVaultItems(raw);
+    expect(items.length).toBe(1);
+    const customFields = JSON.parse(items[0].custom_fields!);
+    const rawTotpField = customFields.find((f: any) => f.name === 'TOTP (Raw)');
+    expect(rawTotpField?.type).toBe('hidden');
+    expect(rawTotpField?.value).toBe('steam://STEAMGUARD_SECRET_XYZ');
+  });
+
+  it('maps card, identity, ssh, and empty-note CSV rows to native ShellGuard variants', () => {
+    const csvContent = [
+      'folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp',
+      'Finance,1,card,Corp Visa,"Corporate card",,0,,Jane Doe,4111222233334444,',
+      'Personal,0,identity,Jane Profile,"Primary ID",,0,,janedoe,,',
+      'Infra,0,ssh,Prod Key,"Bastion key",,0,,SHA256:abc,-----BEGIN OPENSSH PRIVATE KEY-----,',
+      'Personal,0,note,Empty Note,"",,0,,,,',
+    ].join('\n');
+
+    const items = parseBitwardenCsv(csvContent);
+    expect(items.length).toBe(4);
+    expect(items[0].type).toBe('card');
+    expect(items[0].tags).toContain('Credit Card');
+    expect(items[1].type).toBe('identity');
+    expect(items[1].tags).toContain('Identity');
+    expect(items[2].type).toBe('key');
+    expect(items[2].tags).toContain('SSH Key');
+    expect(items[3].type).toBe('note');
+    expect(items[3].secret).toBe('Empty Note');
+  });
 });

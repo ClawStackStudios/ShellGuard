@@ -1,5 +1,24 @@
 # Changelog — ShellGuard
 
+## [0.0.3.2] - 2026-12-06 (Build 34)
+
+### Changed
+- **Modular Identity Separation & Web↔Mobile Wire Contract Lock (Issue #49, PR #50):**
+  - Extracted canonical pure-TS Identity mapper `src/lib/identityFieldUtils.ts` (`IdentityFormValues`, `IdentityDetail`, `extractIdentityDetails`, `buildIdentityCustomFields`, `resolveIdentityUsernameAndSecret`) locking the 18-field `vault_pearls(type = "identity")` projection and guaranteeing non-empty `secret` fallbacks (`notes -> fullName -> username -> title`) for Web and `ShellGuard-Mobile#35` parity.
+  - Extracted `src/components/Vault/IdentityFormSection.tsx` out of `ItemFormModal.tsx` (`-336` lines) and `src/components/Vault/IdentityDetailSection.tsx` out of `ItemDetailPane.tsx` (`-305` lines), preserving the Eye-beside-Copy invariant on masked `SSN`, `Passport Number`, and `License Number` rows.
+  - Added `tests/unit/identity-field-mapper.test.ts` verifying 18-field round-trips, Mobile `{ label, "TEXT" | "HIDDEN" }` compatibility, alias resolution, and extra custom field preservation.
+
+### Fixed
+- **Bitwarden JSON & CSV Import Parser Hardening (PR #51):**
+  - Added `toSafeIsoDate()` guard in `src/lib/bitwarden.ts` preventing `RangeError: Invalid time value` on malformed `creationDate` or `passwordHistory[].lastUsedDate` timestamps.
+  - Added Organization `collections` / `collectionIds` Pod fallback when `folderId` is `null`.
+  - Preserved non-standard `login.totp` strings (e.g., `steam://...`) as hidden `TOTP (Raw)` custom fields instead of silently dropping them.
+  - Updated `parseBitwardenCsv()` to map `card`, `identity`, and `ssh`/`sshkey`/`key` rows to their native ShellGuard variants with matching tags and non-empty `secret` fallbacks on empty CSV notes.
+  - Expanded `tests/unit/bitwarden-import.test.ts` to 14 tests covering all regression paths.
+
+### Verified
+- All **44 Vitest suites** (**487 passed**, 1 skipped), `tsc --noEmit`, `vite build`, and `vitepress docs:build` pass 100% green on GitHub Actions Cloud CI.
+
 ## [0.0.3.1] - 2026-11-22 (Build 33)
 
 ### Added

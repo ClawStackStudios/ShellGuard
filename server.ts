@@ -180,7 +180,7 @@ app.use(helmet({
       styleSrc:      ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
       fontSrc:       ["'self'", 'https://fonts.gstatic.com'],
       imgSrc:        ["'self'", 'data:', 'https:'],
-      connectSrc:    ["'self'", 'wss:', 'ws:'],
+      connectSrc:    ["'self'", 'wss:', 'ws:', 'https://*.ts.net:*', 'http://*.ts.net:*'],
       frameAncestors: isDevelopment ? ["'self'", "*"] : ["'self'"],
       upgradeInsecureRequests: process.env.ENFORCE_HTTPS === 'true' ? [] : null,
     },

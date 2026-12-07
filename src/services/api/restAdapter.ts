@@ -68,7 +68,7 @@ export function createRestAdapter(deps: RestAdapterDeps = {}) {
 
       const raced = await resolver.race().catch(() => null);
       const fallbackBase = (getBaseUrl() || raced?.activeUrl || "").replace(/\/$/, "");
-      if (!fallbackBase || fallbackBase === primaryBase.replace(/\/$/, "")) {
+      if (fallbackBase === primaryBase.replace(/\/$/, "")) {
         throw networkErr;
       }
 

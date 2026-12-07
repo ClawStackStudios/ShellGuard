@@ -201,4 +201,36 @@ describe('NetworkResolver Latency Prober & Vector Racing Engine (Issue #26)', ()
     cleanup();
     expect(mockWindow.removeEventListener).toHaveBeenCalledWith('online', expect.any(Function));
   });
+
+  it('does not hijack same-origin with unprobed Docker bridge IPs and clears stale activeUrl when all probes fail', async () => {
+    const storage = createMemoryStorage();
+    storage.setItem(
+      TRANSPORT_CONFIG_STORAGE_KEY,
+      JSON.stringify({
+        mode: 'auto',
+        activeUrl: 'https://172.17.0.3:6464',
+        activeVector: 'lan',
+        endpoints: { lan: ['https://172.17.0.3:6464'], tailscale: null },
+      }),
+    );
+
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/public/endpoints')) {
+        return new Response(
+          JSON.stringify({ success: true, data: { lan: ['https://172.17.0.3:6464'], tailscale: null } }),
+          { status: 200 },
+        );
+      }
+      throw new TypeError('Refused by CSP or unreachable Docker bridge');
+    }) as unknown as typeof fetch;
+
+    const resolver = new NetworkResolver({ fetchFn, storage, windowTarget: null });
+    await resolver.discoverEndpoints('');
+    const state = await resolver.race();
+
+    expect(state.activeUrl).toBeNull();
+    expect(state.activeVector).toBeNull();
+    expect(resolver.getActiveBaseUrl()).toBeNull();
+  });
 });
